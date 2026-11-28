@@ -4790,6 +4790,11 @@ impl App {
                 let (dir, q) = m.split_once('|').unwrap_or((&m, ""));
                 self.map.open = true;
                 self.map.detached = std::env::var("BUSCADOR_MAPA_APARTE").is_ok();
+                self.map.color_by = match std::env::var("BUSCADOR_MAPA_COLOR").as_deref() {
+                    Ok("antiguedad") => crate::diskmap::ColorBy::Antiguedad,
+                    Ok("tamano") => crate::diskmap::ColorBy::Tamano,
+                    _ => crate::diskmap::ColorBy::Tipo,
+                };
                 self.map.needle = q.into();
                 self.map.search_when_ready = !q.is_empty();
                 self.map.start_scan(dir.into(), ctx);

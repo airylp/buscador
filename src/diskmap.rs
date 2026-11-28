@@ -37,6 +37,10 @@ pub struct Node {
     pub dir: bool,
     /// Archivos que contiene (1 para un archivo).
     pub files: u64,
+    /// Categoría del archivo (`category`); en carpetas no se usa.
+    pub cat: u8,
+    /// Última modificación en días desde 1970; en carpetas, la más reciente de su contenido.
+    pub days: u32,
 }
 
 pub struct Tree {
@@ -139,7 +143,7 @@ impl Scan {
 fn build_tree(root: PathBuf, s: &Scan) -> Tree {
     let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| root.display().to_string());
     let dev = std::fs::metadata(&root).map(|m| device(&m)).unwrap_or(0);
-    let mut nodes = vec![Node { name: name.into(), size: 0, len: 0, parent: NONE, children: Vec::new(), dir: true, files: 0 }];
+    let mut nodes = vec![Node { name: name.into(), size: 0, len: 0, parent: NONE, children: Vec::new(), dir: true, files: 0, cat: OTROS, days: 0 }];
     let mut stack = vec![(0u32, root.clone())];
     let mut partial = false;
     while let Some((idx, path)) = stack.pop() {
@@ -165,13 +169,23 @@ fn build_tree(root: PathBuf, s: &Scan) -> Tree {
                 if device(&m) != dev {
                     continue;
                 }
-                nodes.push(Node { name, size: 0, len: 0, parent: idx, children: Vec::new(), dir: true, files: 0 });
+                nodes.push(Node { name, size: 0, len: 0, parent: idx, children: Vec::new(), dir: true, files: 0, cat: OTROS, days: 0 });
                 stack.push((ni, e.path()));
             } else {
                 let size = disk_size(&m);
                 s.files.fetch_add(1, Ordering::Relaxed);
                 s.bytes.fetch_add(size, Ordering::Relaxed);
-                nodes.push(Node { name, size, len: m.len(), parent: idx, children: Vec::new(), dir: false, files: 1 });
+                let mut cat = category(&name);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    // Sin extensión pero ejecutable: un programa.
+                    if cat == OTROS && m.permissions().mode() & 0o111 != 0 {
+                        cat = 7;
+                    }
+                }
+                let days = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| (d.as_secs() / 86_400) as u32);
+                nodes.push(Node { name, size, len: m.len(), parent: idx, children: Vec::new(), dir: false, files: 1, cat, days });
             }
             nodes[idx as usize].children.push(ni);
         }
@@ -179,9 +193,10 @@ fn build_tree(root: PathBuf, s: &Scan) -> Tree {
     // Los hijos van después del padre: sumando de atrás adelante, cada carpeta
     // está completa antes de sumarse a la suya.
     for i in (1..nodes.len()).rev() {
-        let (p, size, files) = (nodes[i].parent as usize, nodes[i].size, nodes[i].files);
+        let (p, size, files, days) = (nodes[i].parent as usize, nodes[i].size, nodes[i].files, nodes[i].days);
         nodes[p].size += size;
         nodes[p].files += files;
+        nodes[p].days = nodes[p].days.max(days);
     }
     for i in 0..nodes.len() {
         let mut ch = std::mem::take(&mut nodes[i].children);
@@ -397,6 +412,272 @@ fn worst(s: f64, mx: f64, mn: f64, w: f64) -> f64 {
 }
 
 // ---------------------------------------------------------------------------
+// Colores: por tipo de archivo, por antigüedad o por tamaño, con leyenda.
+
+/// Qué indica el color de los archivos.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ColorBy {
+    Tipo,
+    Antiguedad,
+    Tamano,
+}
+
+const OTROS: u8 = 8;
+const CATS: usize = 9;
+
+/// Categoría por la extensión (las librerías `libx.so.6` cuentan como programas).
+pub fn category(name: &str) -> u8 {
+    let lower = name.to_ascii_lowercase();
+    if lower.contains(".so.") {
+        return 7;
+    }
+    let Some((a, e)) = lower.rsplit_once('.') else { return OTROS };
+    if a.is_empty() {
+        return OTROS;
+    }
+    match e {
+        "rs" | "c" | "h" | "cpp" | "hpp" | "cc" | "cxx" | "java" | "kt" | "kts" | "scala" | "go" | "py" | "rb" | "php" | "js" | "mjs" | "cjs" | "ts"
+        | "tsx" | "jsx" | "swift" | "m" | "mm" | "cs" | "fs" | "vb" | "lua" | "pl" | "sh" | "bash" | "zsh" | "fish" | "ps1" | "bat" | "cmd" | "r"
+        | "dart" | "ex" | "exs" | "erl" | "hs" | "clj" | "groovy" | "gradle" | "vue" | "svelte" | "css" | "scss" | "sass" | "less" | "html" | "htm"
+        | "jsp" | "asm" | "s" | "zig" | "nim" | "ml" | "el" | "vim" | "mk" | "cmake" | "iss" => 0,
+        "txt" | "log" | "md" | "rst" | "out" | "err" | "adoc" | "tex" | "nfo" | "readme" | "license" | "1" | "man" | "diff" | "patch" => 1,
+        "json" | "jsonl" | "ndjson" | "xml" | "yaml" | "yml" | "toml" | "ini" | "conf" | "cfg" | "properties" | "env" | "csv" | "tsv" | "sql" | "db"
+        | "sqlite" | "sqlite3" | "parquet" | "avro" | "dat" | "lock" | "plist" | "tsv~" | "xsd" | "wsdl" | "ron" | "proto" => 2,
+        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "odt" | "ods" | "odp" | "rtf" | "epub" | "pages" | "numbers" | "key" | "mobi" => 3,
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "svg" | "ico" | "icns" | "tif" | "tiff" | "heic" | "psd" | "raw" | "cr2" | "nef" | "xcf"
+        | "ai" | "eps" | "avif" => 4,
+        "mp3" | "wav" | "flac" | "ogg" | "m4a" | "aac" | "opus" | "mp4" | "mkv" | "mov" | "avi" | "webm" | "wmv" | "flv" | "m4v" | "mpg" | "mpeg"
+        | "aiff" | "mid" => 5,
+        "zip" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "7z" | "rar" | "tar" | "jar" | "war" | "ear" | "deb" | "rpm" | "dmg" | "iso" | "apk" | "whl"
+        | "crate" | "pkg" | "msi" | "cab" | "lz4" | "lzma" | "z" | "snap" | "appimage" | "img" => 6,
+        "exe" | "dll" | "so" | "dylib" | "a" | "o" | "obj" | "lib" | "rlib" | "rmeta" | "class" | "pyc" | "pyo" | "wasm" | "bin" | "elf" | "ko" | "sys"
+        | "node" | "pdb" | "jmod" | "jsa" | "dex" | "pch" | "gch" => 7,
+        _ => OTROS,
+    }
+}
+
+fn cat_name(c: u8) -> &'static str {
+    match c {
+        0 => t!("Código"),
+        1 => t!("Texto y logs"),
+        2 => t!("Datos y configuración"),
+        3 => t!("Documentos"),
+        4 => t!("Imágenes"),
+        5 => t!("Audio y vídeo"),
+        6 => t!("Comprimidos"),
+        7 => t!("Programas y librerías"),
+        _ => t!("Otros"),
+    }
+}
+
+const CAT_COLORS: [[u8; 3]; CATS] = [
+    [96, 165, 250],  // código: azul
+    [110, 215, 190], // texto: verde azulado
+    [250, 212, 100], // datos: amarillo
+    [253, 164, 95],  // documentos: naranja
+    [244, 144, 196], // imágenes: rosa
+    [180, 160, 250], // audio y vídeo: violeta
+    [248, 128, 128], // comprimidos: rojo
+    [160, 174, 196], // programas: pizarra
+    [214, 211, 196], // otros: arena
+];
+
+/// Antigüedad: hasta una semana, un mes, un año, tres años y más (de cálido a frío).
+const AGE_LIMITS: [u32; 4] = [7, 31, 365, 3 * 365];
+const AGE_COLORS: [[u8; 3]; 5] = [[255, 128, 88], [255, 196, 100], [236, 228, 140], [140, 200, 222], [150, 158, 204]];
+
+fn age_name(k: u8) -> &'static str {
+    match k {
+        0 => t!("Última semana"),
+        1 => t!("Último mes"),
+        2 => t!("Último año"),
+        3 => t!("De 1 a 3 años"),
+        _ => t!("Más de 3 años"),
+    }
+}
+
+/// Tamaño: < 100 KB, < 1 MB, < 10 MB, < 100 MB, < 1 GB y más (de pálido a intenso).
+const SIZE_LIMITS: [u64; 5] = [100 << 10, 1 << 20, 10 << 20, 100 << 20, 1 << 30];
+const SIZE_COLORS: [[u8; 3]; 6] = [[224, 226, 220], [240, 222, 170], [250, 192, 122], [245, 148, 92], [230, 98, 72], [190, 52, 64]];
+
+fn size_name(k: u8) -> &'static str {
+    match k {
+        0 => t!("Menos de 100 KB"),
+        1 => t!("De 100 KB a 1 MB"),
+        2 => t!("De 1 a 10 MB"),
+        3 => t!("De 10 a 100 MB"),
+        4 => t!("De 100 MB a 1 GB"),
+        _ => t!("Más de 1 GB"),
+    }
+}
+
+fn today() -> u32 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| (d.as_secs() / 86_400) as u32)
+}
+
+fn age_key(days: u32, today: u32) -> u8 {
+    let d = today.saturating_sub(days);
+    AGE_LIMITS.iter().position(|&l| d <= l).unwrap_or(AGE_LIMITS.len()) as u8
+}
+
+fn size_key(size: u64) -> u8 {
+    SIZE_LIMITS.iter().position(|&l| size < l).unwrap_or(SIZE_LIMITS.len()) as u8
+}
+
+impl ColorBy {
+    /// Grupo de la leyenda al que pertenece un archivo.
+    fn key(self, n: &Node, today: u32) -> u8 {
+        match self {
+            ColorBy::Tipo => n.cat,
+            ColorBy::Antiguedad => age_key(n.days, today),
+            ColorBy::Tamano => size_key(n.size),
+        }
+    }
+
+    fn color(self, key: u8) -> Color32 {
+        let c = match self {
+            ColorBy::Tipo => CAT_COLORS[key as usize % CATS],
+            ColorBy::Antiguedad => AGE_COLORS[(key as usize).min(4)],
+            ColorBy::Tamano => SIZE_COLORS[(key as usize).min(5)],
+        };
+        Color32::from_rgb(c[0], c[1], c[2])
+    }
+
+    fn name(self, key: u8) -> &'static str {
+        match self {
+            ColorBy::Tipo => cat_name(key),
+            ColorBy::Antiguedad => age_name(key),
+            ColorBy::Tamano => size_name(key),
+        }
+    }
+
+    fn groups(self) -> usize {
+        match self {
+            ColorBy::Tipo => CATS,
+            ColorBy::Antiguedad => AGE_COLORS.len(),
+            ColorBy::Tamano => SIZE_COLORS.len(),
+        }
+    }
+}
+
+/// «hoy», «hace 3 días», «hace 2 meses», «hace 4 años».
+fn ago(days: u32, today: u32) -> String {
+    let d = today.saturating_sub(days);
+    match d {
+        0 => t!("hoy").into(),
+        1 => t!("ayer").into(),
+        2..=59 => tf!("hace {n} días", n = d),
+        60..=729 => tf!("hace {n} meses", n = d / 30),
+        _ => tf!("hace {n} años", n = d / 365),
+    }
+}
+
+/// Resumen de la carpeta que se ve: tamaño por grupo en los tres modos, extensiones de
+/// cada categoría y los archivos más grandes.
+struct Stats {
+    view: u32,
+    today: u32,
+    by_cat: [u64; CATS],
+    by_age: [u64; 5],
+    by_size: [u64; 6],
+    /// Por categoría, sus extensiones de mayor a menor (máx. 6).
+    exts: Vec<Vec<(String, u64)>>,
+    biggest: Vec<u32>,
+}
+
+const BIGGEST: usize = 100;
+
+impl Stats {
+    fn new(tree: &Tree, view: u32) -> Stats {
+        let today = today();
+        let mut st = Stats { view, today, by_cat: [0; CATS], by_age: [0; 5], by_size: [0; 6], exts: vec![Vec::new(); CATS], biggest: Vec::new() };
+        let mut ext_map: std::collections::HashMap<(u8, &str), u64> = std::collections::HashMap::new();
+        // Los más grandes: montículo de mínimos con los BIGGEST mayores.
+        let mut heap: std::collections::BinaryHeap<std::cmp::Reverse<(u64, u32)>> = std::collections::BinaryHeap::new();
+        let mut stack = vec![view];
+        while let Some(i) = stack.pop() {
+            let n = &tree.nodes[i as usize];
+            if n.dir {
+                stack.extend_from_slice(&n.children);
+                continue;
+            }
+            st.by_cat[n.cat as usize] += n.size;
+            st.by_age[age_key(n.days, today) as usize] += n.size;
+            st.by_size[size_key(n.size) as usize] += n.size;
+            let e = n.name.rsplit_once('.').map(|(_, e)| e).filter(|e| e.len() <= 12).unwrap_or("");
+            *ext_map.entry((n.cat, e)).or_default() += n.size;
+            heap.push(std::cmp::Reverse((n.size, i)));
+            if heap.len() > BIGGEST {
+                heap.pop();
+            }
+        }
+        let mut exts: Vec<((u8, &str), u64)> = ext_map.into_iter().collect();
+        exts.sort_by_key(|e| std::cmp::Reverse(e.1));
+        for ((c, e), sz) in exts {
+            let v = &mut st.exts[c as usize];
+            if v.len() < 6 {
+                v.push((if e.is_empty() { t!("(sin extensión)").into() } else { format!(".{}", e.to_ascii_lowercase()) }, sz));
+            }
+        }
+        let mut b: Vec<(u64, u32)> = heap.into_iter().map(|r| r.0).collect();
+        b.sort_by_key(|e| std::cmp::Reverse(e.0));
+        st.biggest = b.into_iter().map(|(_, i)| i).collect();
+        st
+    }
+
+    fn sizes(&self, by: ColorBy) -> &[u64] {
+        match by {
+            ColorBy::Tipo => &self.by_cat,
+            ColorBy::Antiguedad => &self.by_age,
+            ColorBy::Tamano => &self.by_size,
+        }
+    }
+}
+
+/// Mezcla `c` con `o` (t = 0 → c, 1 → o).
+fn mix(c: Color32, o: Color32, t: f32) -> Color32 {
+    let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+    Color32::from_rgb(m(c.r(), o.r()), m(c.g(), o.g()), m(c.b(), o.b()))
+}
+
+/// Rectángulo «abombado» (como WinDirStat): una superficie parabólica iluminada desde arriba
+/// a la izquierda, muestreada en una malla (degradado suave, sin aristas); así cada archivo
+/// se distingue sin bordes.
+fn cushion(mesh: &mut Mesh, r: Rect, c: Color32) {
+    let lado = r.width().min(r.height());
+    if lado < 4.0 {
+        mesh.add_colored_rect(r, c);
+        return;
+    }
+    let n: u32 = if lado >= 24.0 { 6 } else if lado >= 10.0 { 3 } else { 2 };
+    let l = {
+        let v = [-1.0f32, -1.0, 1.6];
+        let m = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        [v[0] / m, v[1] / m, v[2] / m]
+    };
+    let i0 = mesh.vertices.len() as u32;
+    for j in 0..=n {
+        for i in 0..=n {
+            let (u, v) = (i as f32 / n as f32, j as f32 / n as f32);
+            let (nx, ny, nz) = (-(1.0 - 2.0 * u) * 1.1, -(1.0 - 2.0 * v) * 1.1, 1.0f32);
+            let m = (nx * nx + ny * ny + nz * nz).sqrt();
+            let d = (nx * l[0] + ny * l[1] + nz * l[2]) / m;
+            let t = d - 0.72;
+            let col = if t > 0.0 { mix(c, Color32::WHITE, t * 1.4) } else { mix(c, Color32::BLACK, -t * 0.42) };
+            mesh.colored_vertex(pos2(r.min.x + u * r.width(), r.min.y + v * r.height()), col);
+        }
+    }
+    let w = n + 1;
+    for j in 0..n {
+        for i in 0..n {
+            let a = i0 + j * w + i;
+            mesh.add_triangle(a, a + 1, a + w);
+            mesh.add_triangle(a + 1, a + w + 1, a + w);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Interfaz.
 
 /// Lo que la ventana pide a la app.
@@ -435,6 +716,13 @@ pub struct DiskMap {
     menu_node: Option<u32>,
     /// Buscar cuando termine de leer (BUSCADOR_MAPA en pruebas).
     pub search_when_ready: bool,
+    pub color_by: ColorBy,
+    /// Grupo de la leyenda elegido (clic) y bajo el ratón: resaltan sus archivos.
+    legend_pick: Option<u8>,
+    legend_hot: Option<u8>,
+    /// Archivo bajo el ratón en la lista de los más grandes.
+    hot: Option<u32>,
+    stats: Option<Stats>,
 }
 
 impl Default for DiskMap {
@@ -456,6 +744,11 @@ impl Default for DiskMap {
             focus: None,
             menu_node: None,
             search_when_ready: false,
+            color_by: ColorBy::Tipo,
+            legend_pick: None,
+            legend_hot: None,
+            hot: None,
+            stats: None,
         }
     }
 }
@@ -479,6 +772,8 @@ impl DiskMap {
         self.cache = None;
         self.focus = None;
         self.view = 0;
+        self.stats = None;
+        self.legend_pick = None;
         self.scan = Some(Scan::start(root, Some(ctx.clone())));
     }
 
@@ -682,21 +977,139 @@ impl DiskMap {
             ui.weak(format!("· {}", crate::app::human_size(tree.nodes[self.view as usize].size)));
         });
 
-        // --- Mapa y, si hay coincidencias, lista a la derecha ---
+        // --- Mapa y, a la derecha, leyenda y lista (los más grandes o los que tienen el texto) ---
+        if self.stats.as_ref().is_none_or(|s| s.view != self.view) {
+            self.stats = Some(Stats::new(&tree, self.view));
+        }
         let found: Vec<u32> = self.find.as_ref().map(|f| f.found.lock().unwrap().clone()).unwrap_or_default();
         let full = ui.available_rect_before_wrap();
-        let list_w = if self.find.is_some() { 300.0_f32.min(full.width() * 0.4) } else { 0.0 };
-        let map_rect = Rect::from_min_max(full.min, pos2(full.right() - list_w - if list_w > 0.0 { 6.0 } else { 0.0 }, full.bottom()));
+        let list_w = if full.width() >= 640.0 { 290.0_f32.min(full.width() * 0.4) } else { 0.0 };
+        let map_rect = Rect::from_min_max(full.min, pos2(full.right() - list_w - if list_w > 0.0 { 8.0 } else { 0.0 }, full.bottom()));
         ui.allocate_rect(full, Sense::hover());
         self.map_ui(ui, &tree, map_rect, &mut out);
+        self.hot = None;
+        self.legend_hot = None;
         if list_w > 0.0 {
             let lr = Rect::from_min_max(pos2(full.right() - list_w, full.top()), full.max);
-            ui.scope_builder(UiBuilder::new().max_rect(lr), |ui| self.list_ui(ui, &tree, &found, &mut out));
+            ui.scope_builder(UiBuilder::new().max_rect(lr), |ui| {
+                self.legend_ui(ui);
+                ui.add_space(4.0);
+                ui.separator();
+                if self.find.is_some() {
+                    self.list_ui(ui, &tree, &found, &mut out);
+                } else {
+                    self.biggest_ui(ui, &tree, &mut out);
+                }
+            });
         }
         if !out.open.is_empty() {
             out.needle = self.find.as_ref().map(|f| (f.needle.clone(), f.case_sensitive));
         }
         out
+    }
+
+    /// «Color: Tipo | Antigüedad | Tamaño» y un grupo por fila con su tamaño y una barra;
+    /// clic = resaltar sus archivos en el mapa (otro clic lo quita).
+    fn legend_ui(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.label(t!("Color:"));
+            let antes = self.color_by;
+            ui.selectable_value(&mut self.color_by, ColorBy::Tipo, t!("Tipo")).on_hover_text(t!("Código, imágenes, comprimidos, programas…"));
+            ui.selectable_value(&mut self.color_by, ColorBy::Antiguedad, t!("Antigüedad")).on_hover_text(t!("Cuándo se modificó: lo reciente en cálido, lo viejo en frío"));
+            ui.selectable_value(&mut self.color_by, ColorBy::Tamano, t!("Tamaño")).on_hover_text(t!("Los archivos más grandes en colores intensos"));
+            if self.color_by != antes {
+                self.legend_pick = None;
+            }
+        });
+        let Some(st) = &self.stats else { return };
+        let by = self.color_by;
+        let sizes = st.sizes(by);
+        let total: u64 = sizes.iter().sum::<u64>().max(1);
+        let mut order: Vec<u8> = (0..by.groups() as u8).filter(|&k| sizes[k as usize] > 0).collect();
+        if by == ColorBy::Tipo {
+            order.sort_by(|a, b| sizes[*b as usize].cmp(&sizes[*a as usize]));
+        }
+        let w = ui.available_width();
+        let row_h = 21.0;
+        for k in order {
+            let (r, resp) = ui.allocate_exact_size(vec2(w, row_h), Sense::click());
+            let sz = sizes[k as usize];
+            let frac = sz as f32 / total as f32;
+            let col = by.color(k);
+            let picked = self.legend_pick == Some(k);
+            let p = ui.painter();
+            if picked || resp.hovered() {
+                p.rect_filled(r, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
+            }
+            // Barra proporcional detrás del texto.
+            let bar = Rect::from_min_size(r.min + vec2(22.0, row_h - 3.0), vec2(((w - 22.0) * frac).max(2.0), 2.5));
+            p.rect_filled(bar, 1.0, col);
+            let sw = Rect::from_center_size(pos2(r.min.x + 10.0, r.center().y - 1.0), vec2(12.0, 12.0));
+            p.rect_filled(sw, 3.0, col);
+            if picked {
+                p.rect_stroke(sw.expand(1.5), 4.0, Stroke::new(1.5, ui.visuals().text_color()), StrokeKind::Outside);
+            }
+            let font = FontId::proportional(12.0);
+            let txt = ui.visuals().text_color();
+            let right = format!("{}  {:.0} %", crate::app::human_size(sz), frac * 100.0);
+            let rw = p.layout_no_wrap(right.clone(), font.clone(), txt).size().x;
+            p.with_clip_rect(Rect::from_min_max(r.min, pos2(r.max.x - rw - 6.0, r.max.y))).text(pos2(r.min.x + 22.0, r.center().y - 1.0), Align2::LEFT_CENTER, by.name(k), font.clone(), txt);
+            p.text(pos2(r.max.x - 2.0, r.center().y - 1.0), Align2::RIGHT_CENTER, right, font, ui.visuals().weak_text_color());
+            if resp.hovered() {
+                self.legend_hot = Some(k);
+            }
+            let resp = if by == ColorBy::Tipo && !st.exts[k as usize].is_empty() {
+                let lista: Vec<String> = st.exts[k as usize].iter().map(|(e, s)| format!("{e}  {}", crate::app::human_size(*s))).collect();
+                resp.on_hover_text(tf!("{list}\nClic: resaltar en el mapa", list = lista.join("\n")))
+            } else {
+                resp.on_hover_text(t!("Clic: resaltar en el mapa"))
+            };
+            if resp.clicked() {
+                self.legend_pick = if picked { None } else { Some(k) };
+            }
+        }
+    }
+
+    /// Los archivos más grandes de la carpeta que se ve.
+    fn biggest_ui(&mut self, ui: &mut Ui, tree: &Tree, out: &mut Out) {
+        let Some(st) = &self.stats else { return };
+        let list = st.biggest.clone();
+        let today = st.today;
+        ui.strong(t!("Lo más grande"));
+        let row_h = 30.0;
+        let by = self.color_by;
+        ScrollArea::vertical().id_salt("mapa_grandes").auto_shrink([false, false]).show_rows(ui, row_h, list.len(), |ui, range| {
+            for i in list[range].iter().copied() {
+                let n = &tree.nodes[i as usize];
+                let w = ui.available_width();
+                let (r, resp) = ui.allocate_exact_size(vec2(w, row_h), Sense::click());
+                let p = ui.painter_at(r);
+                if self.focus == Some(i) || resp.hovered() {
+                    p.rect_filled(r, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
+                }
+                p.rect_filled(Rect::from_min_size(r.min + vec2(2.0, 8.0), vec2(4.0, 14.0)), 2.0, by.color(by.key(n, today)));
+                let size = crate::app::human_size(n.size);
+                let f = FontId::proportional(12.0);
+                let sw = p.layout_no_wrap(size.clone(), f.clone(), Color32::WHITE).size().x;
+                let txt = ui.visuals().text_color();
+                let weak = ui.visuals().weak_text_color();
+                p.with_clip_rect(Rect::from_min_max(r.min, pos2(r.max.x - sw - 8.0, r.max.y))).text(r.min + vec2(12.0, 3.0), Align2::LEFT_TOP, &*n.name, f.clone(), txt);
+                p.text(pos2(r.max.x - 2.0, r.min.y + 3.0), Align2::RIGHT_TOP, size, f, txt);
+                let carpeta = tree.rel(n.parent);
+                let carpeta = if n.parent == 0 { tree.nodes[0].name.to_string() } else { carpeta };
+                p.text(r.min + vec2(12.0, 16.0), Align2::LEFT_TOP, format!("{carpeta} · {}", ago(n.days, today)), FontId::proportional(10.0), weak);
+                if resp.hovered() {
+                    self.hot = Some(i);
+                }
+                let resp = resp.on_hover_text(tf!("{rel}\nClic: señalar en el mapa · Doble clic: abrir", rel = tree.rel(i)));
+                if resp.clicked() {
+                    self.focus = if self.focus == Some(i) { None } else { Some(i) };
+                }
+                if resp.double_clicked() {
+                    out.open = vec![tree.path(i)];
+                }
+            }
+        });
     }
 
     fn list_ui(&mut self, ui: &mut Ui, tree: &Tree, found: &[u32], out: &mut Out) {
@@ -763,6 +1176,10 @@ impl DiskMap {
 
         let marks = &self.marks;
         let mark = |i: u32| marks.get(i as usize).copied().unwrap_or(0);
+        let today = self.stats.as_ref().map_or_else(today, |s| s.today);
+        let by = self.color_by;
+        let resaltar = self.legend_hot.or(self.legend_pick);
+        let gris = if ui.visuals().dark_mode { Color32::from_gray(70) } else { Color32::from_gray(200) };
         let mut mesh = Mesh::default();
         for c in cells {
             let n = &tree.nodes[c.node as usize];
@@ -777,11 +1194,17 @@ impl DiskMap {
             } else if mark(c.node) == 1 {
                 Color32::from_rgb(16, 112, 40)
             } else {
-                file_color(tree.ext(c.node).as_deref())
+                let k = by.key(n, today);
+                let col = by.color(k);
+                // Con un grupo de la leyenda resaltado, el resto se apaga.
+                if resaltar.is_some_and(|h| h != k) { mix(col, gris, 0.8) } else { col }
             };
             // Los archivos se encogen un píxel: queda una raya del color de la carpeta.
-            let r = if n.dir { c.rect } else { Rect::from_min_max(c.rect.min, c.rect.max - vec2(1.0, 1.0)) };
-            mesh.add_colored_rect(r, color);
+            if n.dir {
+                mesh.add_colored_rect(c.rect, color);
+            } else {
+                cushion(&mut mesh, Rect::from_min_max(c.rect.min, c.rect.max - vec2(1.0, 1.0)), color);
+            }
         }
         painter.add(Shape::mesh(mesh));
 
@@ -814,6 +1237,9 @@ impl DiskMap {
             if self.selected.contains(&c.node) {
                 painter.rect_stroke(c.rect, CornerRadius::ZERO, Stroke::new(2.0, Color32::from_rgb(20, 90, 30)), StrokeKind::Inside);
             }
+            if self.hot == Some(c.node) {
+                painter.rect_stroke(c.rect.expand(1.0), CornerRadius::ZERO, Stroke::new(2.5, crate::estilo::acento()), StrokeKind::Outside);
+            }
             if self.focus == Some(c.node) {
                 painter.rect_stroke(c.rect.expand(1.0), CornerRadius::ZERO, Stroke::new(3.0, Color32::from_rgb(220, 60, 40)), StrokeKind::Outside);
             }
@@ -832,9 +1258,10 @@ impl DiskMap {
             let n = &tree.nodes[h.node as usize];
             let mut tip = tf!("{node}\n{size} en disco", node = tree.rel(h.node), size = crate::app::human_size(n.size));
             if n.dir {
-                tip += &tf!(" · {files} archivos\nDoble clic: entrar", files = crate::app::fmt_num(n.files));
+                tip += &tf!(" · {files} archivos\nModificado {when}\nDoble clic: entrar", files = crate::app::fmt_num(n.files), when = ago(n.days, today));
             } else {
                 tip += &tf!(" · {len} bytes", len = crate::app::fmt_num(n.len));
+                tip += &tf!("\n{cat} · modificado {when}", cat = cat_name(n.cat), when = ago(n.days, today));
                 if mark(h.node) == 1 {
                     tip += t!("\n✔ Contiene el texto");
                 }
@@ -915,17 +1342,6 @@ impl DiskMap {
     }
 }
 
-/// Color claro por extensión (el mismo siempre para la misma).
-fn file_color(ext: Option<&str>) -> Color32 {
-    let Some(e) = ext else { return Color32::from_rgb(214, 214, 198) };
-    let mut h: u32 = 2166136261;
-    for b in e.bytes() {
-        h = (h ^ b as u32).wrapping_mul(16777619);
-    }
-    let hue = (h % 360) as f32 / 360.0;
-    egui::ecolor::Hsva::new(hue, 0.55, 0.90, 1.0).into()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -950,6 +1366,26 @@ mod tests {
                 assert!(ra.intersect(*rb).area() < 0.01 || ra.intersect(*rb).width() < 0.0 || ra.intersect(*rb).height() < 0.0);
             }
         }
+    }
+
+    #[test]
+    fn categorias_y_grupos() {
+        assert_eq!(category("main.rs"), 0);
+        assert_eq!(category("app.LOG"), 1);
+        assert_eq!(category("datos.json"), 2);
+        assert_eq!(category("foto.JPG"), 4);
+        assert_eq!(category("x.tar.gz"), 6);
+        assert_eq!(category("libssl.so.3"), 7);
+        assert_eq!(category(".bashrc"), OTROS);
+        assert_eq!(category("Makefile"), OTROS);
+        assert_eq!(age_key(100, 100), 0);
+        assert_eq!(age_key(100, 130), 1);
+        assert_eq!(age_key(100, 400), 2);
+        assert_eq!(age_key(100, 100 + 2000), 4);
+        assert_eq!(size_key(10), 0);
+        assert_eq!(size_key(5 << 20), 2);
+        assert_eq!(size_key(2 << 30), 5);
+        assert_eq!(ago(10, 10), t!("hoy"));
     }
 
     #[test]

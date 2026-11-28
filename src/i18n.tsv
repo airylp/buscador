@@ -854,3 +854,41 @@ Ver detalle	Show details	Voir le détail
 Copiar detalle	Copy details	Copier le détail
 Copia el registro para pegarlo en un reporte	Copies the log to paste into a report	Copie le journal pour le coller dans un rapport
 Sin registro.	No log.	Aucun journal.
+ · {files} archivos\nModificado {when}\nDoble clic: entrar	 · {files} files\nModified {when}\nDouble-click: enter	 · {files} fichiers\nModifié {when}\nDouble clic : entrer
+(sin extensión)	(no extension)	(sans extension)
+Antigüedad	Age	Ancienneté
+Audio y vídeo	Audio and video	Audio et vidéo
+Clic: resaltar en el mapa	Click: highlight on the map	Clic : mettre en évidence sur la carte
+Color:	Color:	Couleur :
+Comprimidos	Archives	Archives
+Cuándo se modificó: lo reciente en cálido, lo viejo en frío	When it was modified: recent in warm colors, old in cool colors	Date de modification : le récent en couleurs chaudes, l’ancien en froides
+Código	Code	Code
+Código, imágenes, comprimidos, programas…	Code, images, archives, programs…	Code, images, archives, programmes…
+Datos y configuración	Data and configuration	Données et configuration
+De 1 a 10 MB	1 to 10 MB	De 1 à 10 Mo
+De 1 a 3 años	1 to 3 years	De 1 à 3 ans
+De 10 a 100 MB	10 to 100 MB	De 10 à 100 Mo
+De 100 KB a 1 MB	100 KB to 1 MB	De 100 Ko à 1 Mo
+De 100 MB a 1 GB	100 MB to 1 GB	De 100 Mo à 1 Go
+Documentos	Documents	Documents
+Imágenes	Images	Images
+Lo más grande	Largest	Les plus gros
+Los archivos más grandes en colores intensos	The largest files in strong colors	Les plus gros fichiers en couleurs vives
+Menos de 100 KB	Under 100 KB	Moins de 100 Ko
+Modificado {when}	Modified {when}	Modifié {when}
+Más de 1 GB	Over 1 GB	Plus de 1 Go
+Más de 3 años	Over 3 years	Plus de 3 ans
+Otros	Other	Autres
+Programas y librerías	Programs and libraries	Programmes et bibliothèques
+Tamaño	Size	Taille
+Texto y logs	Text and logs	Texte et journaux
+Tipo	Type	Type
+Última semana	Last week	Dernière semaine
+Último año	Last year	Dernière année
+Último mes	Last month	Dernier mois
+ayer	yesterday	hier
+hace {n} años	{n} years ago	il y a {n} ans
+hace {n} meses	{n} months ago	il y a {n} mois
+hoy	today	aujourd’hui
+{list}\nClic: resaltar en el mapa	{list}\nClick: highlight on the map	{list}\nClic : mettre en évidence sur la carte
+\n{cat} · modificado {when}	\n{cat} · modified {when}	\n{cat} · modifié {when}
