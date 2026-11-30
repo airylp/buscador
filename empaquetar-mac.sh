@@ -158,6 +158,16 @@ crear() {
                 <string>public.content</string>
             </array>
         </dict>
+        <dict>
+            <key>CFBundleTypeName</key><string>Carpeta</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.folder</string>
+                <string>public.volume</string>
+            </array>
+        </dict>
     </array>
 </dict>
 </plist>

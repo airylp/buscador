@@ -125,7 +125,9 @@ desinstalar() {
             "$LSREGISTER" -u "$ruta" >/dev/null 2>&1 || true
             rm -rf "$ruta"
         else
-            rm -f "$BIN_DIR/buscador" "$DATA/applications/buscador.desktop"
+            rm -f "$BIN_DIR/buscador" "$DATA/applications/buscador.desktop" "$DATA/applications/buscador-mapa.desktop" \
+                "$DATA/kio/servicemenus/buscador-mapa.desktop" "$DATA/nautilus/scripts/Mapa de disco con buscador" \
+                "$DATA/nautilus/scripts/Disk map with buscador" "$DATA/nautilus/scripts/Carte du disque avec buscador"
             for t in $ICON_SIZES; do rm -f "$DATA/icons/hicolor/${t}x${t}/apps/buscador.png"; done
             [ -d "$DATA/icons/hicolor" ] && touch "$DATA/icons/hicolor"
             command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DATA/applications" 2>/dev/null || true
@@ -221,6 +223,40 @@ Categories=Utility;TextEditor;Development;
 MimeType=text/plain;text/x-log;application/json;application/xml;
 StartupWMClass=buscador
 DESKTOP
+        # Clic derecho en una carpeta → mapa de disco: «Abrir con» (cualquier gestor de
+        # archivos), script de Nautilus y menú de servicio de Dolphin.
+        cat > "$DATA/applications/buscador-mapa.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Mapa de disco (buscador)
+Name[en]=Disk map (buscador)
+Name[fr]=Carte du disque (buscador)
+Exec=$ruta %f
+Icon=buscador
+Terminal=false
+NoDisplay=true
+MimeType=inode/directory;
+DESKTOP
+        mkdir -p "$DATA/nautilus/scripts" "$DATA/kio/servicemenus"
+        script="$DATA/nautilus/scripts/$(m 'Mapa de disco con buscador' 'Disk map with buscador' 'Carte du disque avec buscador')"
+        rm -f "$DATA/nautilus/scripts/Mapa de disco con buscador" "$DATA/nautilus/scripts/Disk map with buscador" "$DATA/nautilus/scripts/Carte du disque avec buscador"
+        printf '#!/bin/sh\n# buscador: mapa de disco de la carpeta elegida (o de la abierta).\nd=$(printf "%%s" "$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS" | head -n 1)\n[ -d "$d" ] || d=$(pwd)\nexec "%s" "$d"\n' "$ruta" > "$script"
+        chmod +x "$script"
+        cat > "$DATA/kio/servicemenus/buscador-mapa.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Service
+MimeType=inode/directory;
+Actions=mapa;
+X-KDE-Priority=TopLevel
+
+[Desktop Action mapa]
+Name=Mapa de disco con buscador
+Name[en]=Disk map with buscador
+Name[fr]=Carte du disque avec buscador
+Icon=buscador
+Exec=$ruta %f
+DESKTOP
+        chmod +x "$DATA/kio/servicemenus/buscador-mapa.desktop"
         command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DATA/applications" 2>/dev/null || true
     fi
     case ":$PATH:" in *":$BIN_DIR:"*) ;; *) info "$(m "Añade $BIN_DIR a tu PATH para abrirlo con «buscador»." "Add $BIN_DIR to your PATH to run it as “buscador”." "Ajoutez $BIN_DIR à votre PATH pour le lancer avec «buscador».")" ;; esac

@@ -50,9 +50,12 @@ Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
 es.OpenWith=Abrir con buscador
 en.OpenWith=Open with buscador
 fr.OpenWith=Ouvrir avec buscador
-es.ContextMenu=Añadir «Abrir con buscador» al menú del botón derecho de los archivos
-en.ContextMenu=Add “Open with buscador” to the right-click menu of files
-fr.ContextMenu=Ajouter « Ouvrir avec buscador » au menu clic droit des fichiers
+es.ContextMenu=Añadir «Abrir con buscador» y «Mapa de disco» al menú del botón derecho
+en.ContextMenu=Add “Open with buscador” and “Disk map” to the right-click menu
+fr.ContextMenu=Ajouter « Ouvrir avec buscador » et « Carte du disque » au menu clic droit
+es.DiskMap=Mapa de disco con buscador
+en.DiskMap=Disk map with buscador
+fr.DiskMap=Carte du disque avec buscador
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -76,6 +79,16 @@ Root: HKA; Subkey: "Software\Classes\*\OpenWithList\buscador.exe"; Flags: uninsd
 Root: HKA; Subkey: "Software\Classes\*\shell\buscador"; ValueType: string; ValueData: "{cm:OpenWith}"; Tasks: contextmenu; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\*\shell\buscador"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\buscador.exe,0"; Tasks: contextmenu
 Root: HKA; Subkey: "Software\Classes\*\shell\buscador\command"; ValueType: string; ValueData: """{app}\buscador.exe"" ""%1"""; Tasks: contextmenu
+; Clic derecho en una carpeta (o en su fondo) → «Mapa de disco con buscador».
+Root: HKA; Subkey: "Software\Classes\Directory\shell\buscadormapa"; ValueType: string; ValueData: "{cm:DiskMap}"; Tasks: contextmenu; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Directory\shell\buscadormapa"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\buscador.exe,0"; Tasks: contextmenu
+Root: HKA; Subkey: "Software\Classes\Directory\shell\buscadormapa\command"; ValueType: string; ValueData: """{app}\buscador.exe"" ""%1"""; Tasks: contextmenu
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\buscadormapa"; ValueType: string; ValueData: "{cm:DiskMap}"; Tasks: contextmenu; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\buscadormapa"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\buscador.exe,0"; Tasks: contextmenu
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\buscadormapa\command"; ValueType: string; ValueData: """{app}\buscador.exe"" ""%V"""; Tasks: contextmenu
+Root: HKA; Subkey: "Software\Classes\Drive\shell\buscadormapa"; ValueType: string; ValueData: "{cm:DiskMap}"; Tasks: contextmenu; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Drive\shell\buscadormapa"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\buscador.exe,0"; Tasks: contextmenu
+Root: HKA; Subkey: "Software\Classes\Drive\shell\buscadormapa\command"; ValueType: string; ValueData: """{app}\buscador.exe"" ""%1"""; Tasks: contextmenu
 
 [Run]
 ; También en las actualizaciones silenciosas (desde la app): vuelve a abrirla.

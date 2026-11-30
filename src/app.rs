@@ -2397,6 +2397,14 @@ impl App {
     }
 
     fn open(&mut self, path: PathBuf) {
+        // Una carpeta (clic derecho → «Mapa de disco con buscador», arrastrarla o
+        // `buscador carpeta`) se analiza en el mapa de disco.
+        if path.is_dir() {
+            self.map.open = true;
+            let ctx = self.ctx.clone();
+            self.map.start_scan(path, &ctx);
+            return;
+        }
         if let Some(i) = self.tabs.iter().position(|t| t.doc.path == path) {
             self.active = i;
             return;
