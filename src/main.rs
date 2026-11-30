@@ -13,6 +13,7 @@ mod document;
 mod filter;
 mod foldersearch;
 mod encoding;
+mod descarga;
 mod estilo;
 mod fonts;
 mod hexview;
