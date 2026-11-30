@@ -146,6 +146,16 @@ crear() {
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key><true/>
     <!-- Aparece en «Abrir con…» para cualquier archivo, sin volverse la app predeterminada. -->
+    <key>NSServices</key>
+    <array>
+        <dict>
+            <key>NSMenuItem</key><dict><key>default</key><string>Mapa de disco con buscador</string></dict>
+            <key>NSMessage</key><string>mapaDeDisco</string>
+            <key>NSPortName</key><string>buscador</string>
+            <key>NSRequiredContext</key><dict/>
+            <key>NSSendFileTypes</key><array><string>public.folder</string></array>
+        </dict>
+    </array>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
@@ -189,6 +199,8 @@ copiar_a() { # copiar_a CARPETA
             cp -R "$APP" "$dir/"
         fi
         "$LSREGISTER" -f "$dir/$APP_NAME" >/dev/null 2>&1 || true
+        # Que Finder vea ya el Servicio «Mapa de disco con buscador» (clic derecho en carpetas).
+        /System/Library/CoreServices/pbs -update >/dev/null 2>&1 || true
         echo "==> $(m 'Instalada en' 'Installed in' 'Installée dans') $dir/$APP_NAME"
         INSTALADA="$dir/$APP_NAME"
         return 0

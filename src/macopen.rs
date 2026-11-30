@@ -10,6 +10,13 @@
 //!
 //! Además, `empaquetar-mac.sh` declara en Info.plist que la app abre cualquier
 //! archivo (`public.data`, rango «Alternate»: no se vuelve la predeterminada).
+//!
+//! Clic derecho en una carpeta: Finder no ofrece «Abrir con» para carpetas, así
+//! que Info.plist declara un Servicio (`NSServices`, mensaje `mapaDeDisco`) que
+//! sale en «Acciones rápidas»/«Servicios». AppKit llama a
+//! `mapaDeDisco:userData:error:` del proveedor (`set_context` lo registra) con las
+//! carpetas en el portapapeles del servicio; van a la misma cola y `App::open`
+//! abre el mapa de disco con ellas.
 
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::sel;
@@ -44,8 +51,55 @@ pub fn install() {
 }
 
 /// Para despertar la app cuando llegan archivos con la ventana en reposo.
+/// También registra el proveedor del Servicio «Mapa de disco con buscador»
+/// (aquí NSApp ya es el de winit; crearlo antes en `install` lo estropearía).
 pub fn set_context(ctx: &eframe::egui::Context) {
     let _ = CTX.set(ctx.clone());
+    use objc2::{class, msg_send};
+    let Some(cls) = AnyClass::get(c"NSObject") else { return };
+    let imp: unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject, *mut *mut AnyObject) = service;
+    // SAFETY: firma «v@:@@^@» (void, self, _cmd, NSPasteboard, NSString, NSString**);
+    // el proveedor es un NSObject que se deja vivo para siempre (AppKit no lo retiene).
+    unsafe {
+        objc2::ffi::class_addMethod(
+            cls as *const AnyClass as *mut AnyClass,
+            sel!(mapaDeDisco:userData:error:),
+            std::mem::transmute::<_, Imp>(imp),
+            c"v@:@@^@".as_ptr(),
+        );
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let provider: *mut AnyObject = msg_send![class!(NSObject), new];
+        if !app.is_null() && !provider.is_null() {
+            let _: () = msg_send![app, setServicesProvider: provider];
+        }
+        unsafe extern "C" {
+            fn NSUpdateDynamicServices();
+        }
+        NSUpdateDynamicServices();
+    }
+}
+
+unsafe extern "C-unwind" fn service(_this: *mut AnyObject, _cmd: Sel, pboard: *mut AnyObject, _data: *mut AnyObject, _err: *mut *mut AnyObject) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        use objc2::{class, msg_send};
+        if pboard.is_null() {
+            return;
+        }
+        // SAFETY: NSPasteboard válido durante la llamada; se piden objetos NSURL.
+        let urls: *mut NSArray<NSURL> = unsafe {
+            let classes: *mut AnyObject = msg_send![class!(NSArray), arrayWithObject: class!(NSURL) as *const AnyClass as *const AnyObject];
+            msg_send![pboard, readObjectsForClasses: classes, options: std::ptr::null::<AnyObject>()]
+        };
+        let Some(urls) = (unsafe { urls.as_ref() }) else { return };
+        let got: Vec<PathBuf> = urls.iter().filter_map(|u| u.to_file_path()).collect();
+        if got.is_empty() {
+            return;
+        }
+        PENDING.lock().unwrap_or_else(|e| e.into_inner()).extend(got);
+        if let Some(c) = CTX.get() {
+            c.request_repaint();
+        }
+    }));
 }
 
 /// Archivos recibidos desde la última llamada.
