@@ -64,6 +64,10 @@ Name: "contextmenu"; Description: "{cm:ContextMenu}"; GroupDescription: "{cm:Add
 [Files]
 Source: "..\target\release\buscador.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+; OpenGL por software (Mesa llvmpipe) para equipos sin tarjeta gráfica utilizable.
+Source: "..\target\release\opengl32.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\target\release\libgallium_wgl.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "MESA.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\buscador"; Filename: "{app}\buscador.exe"
