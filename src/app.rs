@@ -3895,7 +3895,12 @@ impl App {
         let mut order = Vec::new();
         let mut zones = Vec::new();
         let mut active_rect = None;
+        // Fondo claro y homogéneo para la lista (las filas solo se resaltan al pasar el ratón o elegidas).
+        let pal = crate::estilo::Paleta::de(ui);
+        let list_bg = ui.available_rect_before_wrap();
+        ui.painter().rect(list_bg, 6.0, pal.tarjeta, Stroke::new(1.0, pal.borde), StrokeKind::Inside);
         ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.add_space(4.0);
             // Primero los espacios (como carpetas) y después los archivos sueltos.
             for sp in &spaces {
                 let files: Vec<usize> = (0..self.tabs.len()).filter(|&i| self.tabs[i].space == Some(sp.id)).collect();
@@ -3909,8 +3914,11 @@ impl App {
                         order.push(i);
                         let multi = self.multi(i);
                         let rename = self.renaming_file.as_mut().filter(|(p, _)| *p == self.tabs[i].doc.path).map(|(_, s)| s);
-                        let tint = sp.row_tint(ui.visuals().panel_fill, ui.visuals().dark_mode);
-                        let rect = file_row(ui, i, &self.tabs[i], i == self.active, multi, &spaces, 14.0, self.tabs.len(), rename, tint, &mut action);
+                        // Raya del color del espacio (gris si no tiene) y su tinte al pasar el ratón.
+                        let bg = crate::estilo::Paleta::de(ui).tarjeta;
+                        let guide = sp.header_colors().map_or(ui.visuals().widgets.noninteractive.bg_stroke.color, |c| c.0);
+                        let tint = sp.row_tint(bg, ui.visuals().dark_mode);
+                        let rect = file_row(ui, i, &self.tabs[i], i == self.active, multi, &spaces, 16.0, self.tabs.len(), rename, Some((guide, tint)), &mut action);
                         if i == self.active {
                             active_rect = Some(rect);
                         }
@@ -8265,7 +8273,9 @@ fn space_color_menu(ui: &mut Ui, current: Option<[u8; 3]>) -> Option<(Option<[u8
 }
 
 /// `tint`: fondo tenue del espacio al que pertenece (si tiene color).
-fn file_row(ui: &mut Ui, i: usize, t: &Tab, active: bool, multi: usize, spaces: &[Space], indent: f32, total: usize, rename: Option<&mut String>, tint: Option<Color32>, action: &mut Option<FileAction>) -> Rect {
+/// `space`: si está en un espacio, (color de su raya, tinte al pasar el ratón); la fila
+/// entera (también su resaltado) se sangra `indent` respecto a la cabecera del espacio.
+fn file_row(ui: &mut Ui, i: usize, t: &Tab, active: bool, multi: usize, spaces: &[Space], indent: f32, total: usize, rename: Option<&mut String>, space: Option<(Color32, Option<Color32>)>, action: &mut Option<FileAction>) -> Rect {
     let row = vec2(ui.available_width(), ui.spacing().interact_size.y);
     // Renombrando: un campo con el nombre (sin la extensión seleccionada).
     if let Some(text) = rename {
@@ -8280,21 +8290,31 @@ fn file_row(ui: &mut Ui, i: usize, t: &Tab, active: bool, multi: usize, spaces: 
         return rect;
     }
     let full = Rect::from_min_size(ui.cursor().min, row);
+    // Raya del espacio a la izquierda de sus archivos (de fila a fila, sin huecos).
+    if let Some((guide, _)) = space {
+        let x = full.left() + indent / 2.0;
+        // Cubre también el hueco hasta la fila siguiente (2 px + separación).
+        let gap = 2.0 + ui.spacing().item_spacing.y;
+        ui.painter().vline(x, (full.top() - gap / 2.0)..=(full.bottom() + gap / 2.0), Stroke::new(2.0, guide));
+    }
     ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
         // Se registra antes que la ×, que queda encima y conserva su propio clic.
         let row_rect = ui.max_rect();
+        let row_rect = Rect::from_min_max(pos2(row_rect.left() + indent, row_rect.top()), row_rect.max);
         let r = ui.interact(row_rect, Id::NULL.with(("fila_archivo", i)), Sense::click_and_drag());
         r.dnd_set_drag_payload(DragFile(i));
         let v = ui.visuals();
         let dragged = r.dnd_hover_payload::<DragFile>().map(|d| d.0).filter(|&d| d != i);
+        let hover = r.contains_pointer();
+        // Sin fondo en reposo: solo al pasar el ratón (con el tinte del espacio) o elegida.
         let fill = if active {
             Some(v.selection.bg_fill)
         } else if multi > 0 {
             Some(v.selection.bg_fill.gamma_multiply(0.5))
-        } else if r.contains_pointer() {
-            Some(v.widgets.hovered.weak_bg_fill)
+        } else if hover {
+            Some(space.and_then(|s| s.1).unwrap_or(v.widgets.hovered.weak_bg_fill))
         } else {
-            tint
+            None
         };
         if let Some(f) = fill {
             ui.painter().rect_filled(row_rect, v.widgets.inactive.corner_radius, f);
@@ -8318,12 +8338,18 @@ fn file_row(ui: &mut Ui, i: usize, t: &Tab, active: bool, multi: usize, spaces: 
         } else {
             v.strong_text_color()
         };
-        if ui.small_button("×").on_hover_text(t!("Cerrar (Ctrl+W)")).clicked() {
-            *action = Some(FileAction::Close(i));
+        // La × solo en la fila con el ratón encima o la activa (la lista queda limpia).
+        if hover || active || multi > 0 {
+            if ui.small_button("×").on_hover_text(t!("Cerrar (Ctrl+W)")).clicked() {
+                *action = Some(FileAction::Close(i));
+            }
+        } else {
+            // Invisible: ocupa lo mismo (la fila no cambia de alto ni de ancho).
+            ui.add_visible(false, Button::new("×").small());
         }
         let name = if t.dirty() { format!("● {}", t.doc.name) } else { t.doc.name.clone() };
         let free = ui.available_rect_before_wrap();
-        let mut left = row_rect.left() + 6.0 + indent + if multi > 0 { 4.0 } else { 0.0 };
+        let mut left = row_rect.left() + 6.0 + if multi > 0 { 4.0 } else { 0.0 };
         // «En vivo»: ⏵ verde antes del nombre.
         if t.follow {
             left += live_icon(ui, pos2(left, row_rect.center().y));
@@ -8450,7 +8476,7 @@ fn file_row(ui: &mut Ui, i: usize, t: &Tab, active: bool, multi: usize, spaces: 
         });
     });
     ui.add_space(2.0);
-    full
+    Rect::from_min_max(pos2(full.left() + indent, full.top()), full.max)
 }
 
 fn tab_details(t: &Tab) -> String {
