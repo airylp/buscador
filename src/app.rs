@@ -1870,6 +1870,15 @@ impl Space {
         Some((Color32::from_rgb(r, g, b), ink))
     }
 
+    /// Fondo del bloque de sus archivos: el color muy aclarado (más suave que `row_tint`,
+    /// que es el de pasar el ratón).
+    fn block_tint(&self, panel: Color32, dark: bool) -> Option<Color32> {
+        let [r, g, b] = self.color?;
+        let k = if dark { 0.10 } else { 0.08 };
+        let mix = |p: u8, c: u8| (p as f32 + (c as f32 - p as f32) * k).round() as u8;
+        Some(Color32::from_rgb(mix(panel.r(), r), mix(panel.g(), g), mix(panel.b(), b)))
+    }
+
     /// Fondo tenue para las filas de sus archivos: el color mezclado con el del panel.
     fn row_tint(&self, panel: Color32, dark: bool) -> Option<Color32> {
         let [r, g, b] = self.color?;
@@ -3910,6 +3919,11 @@ impl App {
                 let live = files.iter().any(|&i| self.tabs[i].follow);
                 self.space_header(ui, sp, files.len(), has_active, (dirty, live), &mut action);
                 if sp.open {
+                    // Fondo de sus archivos: un solo bloque continuo con el color del espacio muy
+                    // aclarado (mucho más suave que su barra), pegado a la cabecera; sin cortes
+                    // entre filas para que no parezcan botones.
+                    let block = ui.painter().add(Shape::Noop);
+                    let block_top = ui.cursor().top() - ui.spacing().item_spacing.y - 1.0;
                     for &i in &files {
                         order.push(i);
                         let multi = self.multi(i);
@@ -3922,6 +3936,10 @@ impl App {
                         if i == self.active {
                             active_rect = Some(rect);
                         }
+                    }
+                    if let (Some(soft), false) = (sp.block_tint(crate::estilo::Paleta::de(ui).tarjeta, ui.visuals().dark_mode), files.is_empty()) {
+                        let r = Rect::from_x_y_ranges(ui.max_rect().x_range(), block_top..=ui.cursor().top() - ui.spacing().item_spacing.y);
+                        ui.painter().set(block, Shape::rect_filled(r, CornerRadius { nw: 0, ne: 0, sw: 6, se: 6 }, soft));
                     }
                 }
                 let r = ui.max_rect();
