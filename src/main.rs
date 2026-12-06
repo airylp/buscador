@@ -66,14 +66,14 @@ fn main() -> eframe::Result {
     #[cfg(target_os = "macos")]
     macopen::install();
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
+        viewport: icon::con_icono(eframe::egui::ViewportBuilder::default()
             .with_active(!testing)
             .with_title("Buscador")
             .with_app_id("buscador")
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([960.0, 480.0])
             .with_drag_and_drop(true)
-            .with_icon(std::sync::Arc::new(icon::app_icon())),
+            ),
         // Posición, tamaño y monitor de la ventana: se guardan al cerrar y se
         // recuperan al abrir (también tras actualizar o reiniciar). Si ese monitor
         // ya no está conectado, eframe la pone en uno que exista. No en pruebas ni

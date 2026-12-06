@@ -198,6 +198,8 @@ copiar_a() { # copiar_a CARPETA
         else
             cp -R "$APP" "$dir/"
         fi
+        # Fecha nueva: Finder, el Dock y Launchpad vuelven a leer el ícono (rsync conserva la vieja).
+        touch "$dir/$APP_NAME" "$dir/$APP_NAME/Contents/Info.plist" 2>/dev/null || true
         "$LSREGISTER" -f "$dir/$APP_NAME" >/dev/null 2>&1 || true
         # Que Finder vea ya el Servicio «Mapa de disco con buscador» (clic derecho en carpetas).
         /System/Library/CoreServices/pbs -update >/dev/null 2>&1 || true
