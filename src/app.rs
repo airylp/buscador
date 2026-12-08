@@ -5919,8 +5919,11 @@ fn log_view(
                 text_painter.hline(r.x_range(), y + row_h - 1.0, Stroke::new(1.0, visuals.strong_text_color()));
                 caret_x = r.right();
             }
-            let focused = resp.has_focus();
-            let color = if tab.editable { visuals.strong_text_color() } else { visuals.weak_text_color() };
+            // Foco del editor (aunque la ventana no esté activa: `has_focus` exige que lo esté).
+            let focused = ui.memory(|m| m.has_focus(resp.id));
+            // Siempre contrasta con el fondo del editor (el del tema o el elegido en Ajustes).
+            let ink = caret_color(visuals.extreme_bg_color);
+            let color = if tab.editable { ink } else { ink.gamma_multiply(0.55) };
             if focused || !tab.editable {
                 let w = if tab.editable && focused { 2.0 } else { 1.0 };
                 text_painter.rect_filled(Rect::from_min_size(pos2(caret_x - w / 2.0, y), vec2(w, row_h)), 0.0, color);
@@ -5981,6 +5984,13 @@ fn log_view(
 
 const DEFAULT_BG: Color32 = Color32::from_rgb(0x1e, 0x1e, 0x1e);
 const DEFAULT_FG: Color32 = Color32::from_rgb(0xd4, 0xd4, 0xd4);
+
+/// Color del cursor sobre `bg`: casi negro en fondos claros y casi blanco en oscuros
+/// (siempre se ve, aunque el fondo del editor se cambie en Ajustes).
+fn caret_color(bg: Color32) -> Color32 {
+    let lum = 0.2126 * bg.r() as f32 + 0.7152 * bg.g() as f32 + 0.0722 * bg.b() as f32;
+    if lum > 140.0 { Color32::from_rgb(24, 24, 27) } else { Color32::from_rgb(244, 244, 245) }
+}
 
 /// Colores propios del texto: sustituyen a los del tema en esta zona.
 fn apply_text_colors(ui: &mut Ui, colors: Option<(Color32, Color32)>) {
@@ -8535,6 +8545,20 @@ pub(crate) fn human_size(b: u64) -> String {
         i += 1;
     }
     if i == 0 { format!("{b} B") } else { format!("{v:.1} {}", U[i]) }
+}
+
+#[cfg(test)]
+mod caret_tests {
+    use super::*;
+
+    #[test]
+    fn cursor_contrasta_con_el_fondo() {
+        assert_eq!(caret_color(Color32::WHITE), Color32::from_rgb(24, 24, 27));
+        assert_eq!(caret_color(Color32::from_rgb(255, 250, 205)), Color32::from_rgb(24, 24, 27)); // amarillo claro
+        assert_eq!(caret_color(Color32::BLACK), Color32::from_rgb(244, 244, 245));
+        assert_eq!(caret_color(Color32::from_rgb(0, 43, 54)), Color32::from_rgb(244, 244, 245)); // solarized oscuro
+        assert_eq!(caret_color(Color32::from_rgb(30, 60, 160)), Color32::from_rgb(244, 244, 245)); // azul
+    }
 }
 
 #[cfg(test)]
